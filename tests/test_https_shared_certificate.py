@@ -333,6 +333,27 @@ def _serve_tls(certificate_authority, tmp_path, port: int) -> subprocess.Popen:
     raise RuntimeError("gunicorn did not start listening in time")
 
 
+def _stop(proc: subprocess.Popen) -> None:
+    """Stop the server and make sure it is really gone.
+
+    A server that is asked to stop may take its time, and a test that
+    waits for it must not fail because the machine was busy. The server
+    is asked to stop, and when it does not, it is told to stop at once.
+    The port is free again in either case.
+    """
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def test_site_serves_a_valid_certificate_for_the_ip(certificate_authority, tmp_path):
     port = _free_port()
     proc = _serve_tls(certificate_authority, tmp_path, port)
@@ -360,8 +381,7 @@ def test_site_serves_a_valid_certificate_for_the_ip(certificate_authority, tmp_p
         assert response.status == 200
         assert b"RunUp" in body or b"HJF" in body or "utf-8".encode() in body
     finally:
-        proc.terminate()
-        proc.wait(timeout=20)
+        _stop(proc)
 
 
 def test_https_response_uses_the_secure_origin_in_canonical_and_og(
@@ -385,8 +405,7 @@ def test_https_response_uses_the_secure_origin_in_canonical_and_og(
         assert f'<meta property="og:url" content="{expected}/">' in body
         assert "http://" not in body.split('rel="canonical"')[1][:200]
     finally:
-        proc.terminate()
-        proc.wait(timeout=20)
+        _stop(proc)
 
 
 def test_renewed_certificate_is_picked_up_without_a_restart(certificate_authority, tmp_path):
@@ -490,8 +509,7 @@ def test_renewed_certificate_is_picked_up_without_a_restart(certificate_authorit
 
         assert after != before, "the renewed certificate was not served"
     finally:
-        proc.terminate()
-        proc.wait(timeout=20)
+        _stop(proc)
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,8 @@ from flask import Flask, g, render_template, request
 from markupsafe import Markup
 from flask_login import current_user
 from flask_wtf.csrf import CSRFError
+from limits.storage import storage_from_string
+from limits.strategies import STRATEGIES
 
 
 def create_app(test_config=None):
@@ -91,6 +93,18 @@ def create_app(test_config=None):
     if app.config.get("RATELIMIT_STORAGE_URI"):
         limiter._storage_uri = app.config["RATELIMIT_STORAGE_URI"]
     limiter.init_app(app)
+    # The limiter stops early when it is told not to work, and so it
+    # leaves the place of the counter and the way it counts alone. Here
+    # they are made afresh, so that the counter of this application is
+    # its own and the counter of an earlier application cannot turn away
+    # the requests of this one.
+    limiter._strategy = limiter._strategy or app.config.get(
+        "RATELIMIT_STRATEGY", "fixed-window"
+    )
+    limiter._storage = storage_from_string(
+        limiter._storage_uri or "memory://", **limiter._storage_options
+    )
+    limiter._limiter = STRATEGIES[limiter._strategy](limiter._storage)
 
     from .models import AdminUser, CustomPage, MenuItem, SiteSetting, SocialLink
     @login_manager.user_loader
@@ -255,6 +269,27 @@ def create_app(test_config=None):
         db.session.add(user)
         db.session.commit()
         click.echo("مدیر با موفقیت ساخته شد.")
+
+    @app.cli.command("reset-admin-password")
+    @click.option("--username", prompt=True)
+    @click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
+    def reset_admin_password(username, password):
+        """Give an existing administrator a new password.
+
+        The old password cannot be shown, because only a one-way hash of
+        it is kept. This command writes a new one in its place. It asks
+        for the name, so that the wrong account is never changed.
+        """
+        if len(password) < 12:
+            raise click.ClickException("رمز عبور باید حداقل ۱۲ نویسه باشد.")
+        user = AdminUser.query.filter_by(username=username).first()
+        if not user:
+            raise click.ClickException(
+                f"مدیری با این نام کاربری پیدا نشد: {username}"
+            )
+        user.set_password(password)
+        db.session.commit()
+        click.echo(f"رمز عبور {username} عوض شد.")
 
     @app.cli.command("seed-content")
     def seed_content():

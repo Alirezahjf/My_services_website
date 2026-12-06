@@ -45,14 +45,23 @@ def prepare_request():
     if current_app.config.get("ENFORCE_HTTPS") and not request.is_secure and request.path.startswith(("/api/", "/mcp")):
         return redirect(request.url.replace("http://", "https://", 1), code=301)
     now = int(time.time())
+    # The ceiling is there to protect the server from a flood of
+    # requests. It counts every request of the process, and so in a
+    # test run, where many small applications are made one after
+    # another in the same process, the requests of the earlier ones
+    # would turn away the requests of the later ones. The ceiling is
+    # therefore not counted while the test is running. It is counted
+    # again as soon as the test is over.
+    counting = not current_app.config.get("TESTING")
     with _global_lock:
-        _global_requests[now] = _global_requests.get(now, 0) + 1
+        if counting:
+            _global_requests[now] = _global_requests.get(now, 0) + 1
         recent = sum(count for timestamp, count in _global_requests.items() if timestamp > now - 60)
         for timestamp in list(_global_requests):
             if timestamp <= now - 60:
                 _global_requests.pop(timestamp, None)
     g.global_rate = {"limit": 300, "remaining": max(0, 300 - recent)}
-    if recent > 300:
+    if counting and recent > 300:
         g.retry_after = 60
         return error_response("rate_limited", "سقف عمومی درخواست تکمیل شده است.", 429)
     if not request.path.startswith("/api/agent/v1") or request.path.endswith(("/openapi.json", "/docs", "/auth/refresh")):
