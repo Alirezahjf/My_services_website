@@ -73,6 +73,13 @@ flask --app run.py create-admin
 flask --app run.py reset-admin-password
 ```
 
+برای دیدن نام کاربری‌ها و برای عوض کردن آن:
+
+```bash
+flask --app run.py list-admins
+flask --app run.py rename-admin
+```
+
 ### ۴. اجرا
 
 ```bash

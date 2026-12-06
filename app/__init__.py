@@ -270,6 +270,26 @@ def create_app(test_config=None):
         db.session.commit()
         click.echo("مدیر با موفقیت ساخته شد.")
 
+    def _find_admin(username):
+        """The administrator with this name, or a clear error.
+
+        The error shows the names that are there, so that a person who
+        does not remember the name is not left guessing.
+        """
+        user = AdminUser.query.filter_by(username=username.strip()).first()
+        if user:
+            return user
+        names = [admin.username for admin in AdminUser.query.order_by(AdminUser.id).all()]
+        if names:
+            raise click.ClickException(
+                f"مدیری با این نام کاربری پیدا نشد: {username}\n"
+                f"نام‌های موجود: {', '.join(names)}"
+            )
+        raise click.ClickException(
+            f"مدیری با این نام کاربری پیدا نشد: {username}\n"
+            "هنوز هیچ مدیری ثبت نشده است."
+        )
+
     @app.cli.command("reset-admin-password")
     @click.option("--username", prompt=True)
     @click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
@@ -282,14 +302,62 @@ def create_app(test_config=None):
         """
         if len(password) < 12:
             raise click.ClickException("رمز عبور باید حداقل ۱۲ نویسه باشد.")
-        user = AdminUser.query.filter_by(username=username).first()
-        if not user:
-            raise click.ClickException(
-                f"مدیری با این نام کاربری پیدا نشد: {username}"
-            )
+        user = _find_admin(username)
         user.set_password(password)
         db.session.commit()
-        click.echo(f"رمز عبور {username} عوض شد.")
+        click.echo(f"رمز عبور {user.username} عوض شد.")
+
+    @app.cli.command("list-admins")
+    def list_admins():
+        """Show the names of the administrators.
+
+        The password of an administrator cannot be shown, because only a
+        one-way hash of it is kept. The name can be shown, and this
+        command shows it, so that the right account can be found when a
+        password is to be given or a name is to be changed.
+        """
+        admins = AdminUser.query.order_by(AdminUser.id).all()
+        if not admins:
+            click.echo("هیچ مدیری ثبت نشده است.")
+            return
+        click.echo("مدیران سایت:")
+        for admin in admins:
+            state = "فعال" if admin.is_active else "غیرفعال"
+            kind = "مدیر کل" if admin.is_superadmin else "مدیر"
+            last = admin.last_login_at.strftime("%Y-%m-%d %H:%M") if admin.last_login_at else "هنوز وارد نشده"
+            click.echo(f"  {admin.id}. {admin.username}  |  {admin.display_name}  |  {kind}  |  {state}  |  آخرین ورود: {last}")
+
+    @app.cli.command("rename-admin")
+    @click.option("--username", prompt=True)
+    @click.option("--new-username", prompt=True)
+    def rename_admin(username, new_username):
+        """Give an administrator a new name.
+
+        The name is what the person types to sign in, and so a name
+        that is hard to remember is a problem. This command writes a new
+        one in its place. The old name is asked for, so that the wrong
+        account is never changed.
+        """
+        new_username = new_username.strip()
+        if not new_username:
+            raise click.ClickException("نام کاربری تازه نمی‌تواند خالی باشد.")
+        if len(new_username) > 80:
+            raise click.ClickException("نام کاربری نمی‌تواند بیش از ۸۰ نویسه باشد.")
+        if any(ch.isspace() for ch in new_username):
+            raise click.ClickException("نام کاربری نمی‌تواند فاصله داشته باشد.")
+        user = _find_admin(username)
+        if user.username == new_username:
+            click.echo(f"نام کاربری از پیش {new_username} است.")
+            return
+        taken = AdminUser.query.filter_by(username=new_username).first()
+        if taken:
+            raise click.ClickException(
+                f"این نام کاربری از پیش برای مدیر دیگری ثبت شده است: {new_username}"
+            )
+        old = user.username
+        user.username = new_username
+        db.session.commit()
+        click.echo(f"نام کاربری {old} به {new_username} عوض شد.")
 
     @app.cli.command("seed-content")
     def seed_content():
